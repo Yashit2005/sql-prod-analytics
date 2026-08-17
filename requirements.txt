@@ -1,0 +1,12 @@
+# No third-party dependencies.
+#
+# The warehouse is SQLite (via the `sqlite3` module in the standard library),
+# the runner, the test framework and the profiler are plain Python, and the
+# dashboard is static HTML/CSS/JS with no build step. `pip install` is not
+# needed to run any part of this project:
+#
+#     python -m analytics all
+#
+# Requires Python 3.10+ (match statements are not used, but the type-hint
+# syntax is) and a SQLite build with window functions and math functions,
+# which is every SQLite >= 3.35 as shipped with CPython 3.11+.

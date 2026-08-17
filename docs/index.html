@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SQL Product Analytics Warehouse</title>
+<meta name="description" content="A production-shaped analytics warehouse built in SQL: a 21-model DAG with declared dependencies, incremental loads proven equivalent to a full rebuild, 31 data-quality assertions, and the product metrics that come out the other end.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🗄️</text></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <p class="eyebrow">Analytics engineering</p>
+    <h1>The SQL is the product.</h1>
+    <p class="lede">
+      A product-analytics warehouse built the way one is built in production: raw events land
+      dirty, a dependency graph of SQL models cleans and reshapes them, every model carries
+      assertions that fail the build when they break, and the incremental path is
+      <em>proved</em> equivalent to a full rebuild rather than assumed. What comes out is
+      retention, funnels, MRR movement, channel economics and an A/B readout &mdash; every number
+      on this page computed by a model in <code>sql/</code>, never by this page.
+    </p>
+    <div class="hero-actions">
+      <a class="btn primary" href="#pipeline">See the pipeline</a>
+      <a class="btn" href="#metrics">Jump to the metrics</a>
+      <a class="btn ghost" href="https://github.com/Yashit2005/sql-prod-analytics">Source on GitHub</a>
+    </div>
+    <div class="hero-stats" id="hero-stats"></div>
+    <p class="note" id="hero-note">Loading the warehouse export&hellip;</p>
+  </div>
+</header>
+
+<nav class="subnav">
+  <div class="wrap">
+    <a href="#pipeline">Pipeline</a>
+    <a href="#quality">Data quality</a>
+    <a href="#incremental">Incremental</a>
+    <a href="#metrics">Metrics</a>
+    <a href="#experiment">Experiment</a>
+    <a href="#performance">Query performance</a>
+    <a href="#sql">Read the SQL</a>
+  </div>
+</nav>
+
+<main class="wrap" id="app">
+
+<!-- ==================== PIPELINE ==================== -->
+<section id="pipeline">
+  <h2>One dependency graph, ordered by declaration</h2>
+  <p class="section-lede">
+    Every model states its own name, materialisation and upstream dependencies in a comment
+    header. The runner parses those headers, topologically sorts the graph, refuses to run on
+    a cycle, and records what each model cost. Nothing is inferred by scraping table names out
+    of query text &mdash; a dependency you cannot see is a dependency you cannot order.
+  </p>
+
+  <div class="lineage-shell">
+    <div class="lineage-legend" id="lineage-legend"></div>
+    <div class="scroll-x"><div id="lineage"></div></div>
+  </div>
+
+  <div class="split">
+    <div class="panel">
+      <h3>Build cost by model</h3>
+      <p class="panel-note">
+        Wall-clock time for the most recent full run. The critical path is highlighted: it is
+        the longest chain of dependent work, and therefore the only place where making a model
+        faster makes the <em>pipeline</em> faster.
+      </p>
+      <div id="run-chart"></div>
+    </div>
+    <div class="panel">
+      <h3>What is in the warehouse</h3>
+      <p class="panel-note">
+        Row counts by layer after the build. Raw is what landed; staging is what survived
+        cleaning; core is the dimensional model; analytics is what a dashboard reads.
+      </p>
+      <div id="tables-list"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== DATA QUALITY ==================== -->
+<section id="quality">
+  <h2>Tests that fail the build, and tests that only shout</h2>
+  <p class="section-lede">
+    A test here is a query that selects the rows which <strong>should not exist</strong>; it
+    passes when it returns nothing, and when it fails it hands you the offending rows rather
+    than a boolean. Severity is part of the contract: <code>error</code> stops the pipeline,
+    <code>warn</code> is recorded and surfaced. A suite where everything is fatal is a suite
+    that gets muted the first time it fires at 3am.
+  </p>
+  <div class="test-summary" id="test-summary"></div>
+  <div class="test-grid" id="test-grid"></div>
+</section>
+
+<!-- ==================== INCREMENTAL ==================== -->
+<section id="incremental">
+  <h2>The incremental load, proved rather than promised</h2>
+  <p class="section-lede">
+    The event model does not rebuild six hundred thousand rows every run: it re-reads a
+    trailing window, deletes that same window from the target, and re-inserts it. That handles
+    late-arriving events and makes a re-run a no-op instead of a duplication &mdash; but only if
+    it is genuinely equivalent to the expensive thing it replaces. So both are built and their
+    contents hashed.
+  </p>
+  <div id="verification"></div>
+</section>
+
+<!-- ==================== METRICS ==================== -->
+<section id="metrics">
+  <h2>What the warehouse is for</h2>
+  <p class="section-lede">
+    Seven marts, each answering a question somebody actually asks. The interesting part of each
+    is rarely the aggregation &mdash; it is the definition underneath it, and the trap that
+    definition avoids.
+  </p>
+
+  <article class="metric" id="metric-retention">
+    <header>
+      <h3>Cohort retention</h3>
+      <p>
+        Signup-month cohorts against months since signup. The triangle is the honest shape: the
+        newest cohort has not lived through month 12 yet, so those cells are
+        <strong>censored, not zero</strong>. They are excluded from the curve on the right
+        rather than averaged in.
+      </p>
+    </header>
+    <div class="metric-body split-wide">
+      <div class="panel">
+        <h4>Retention triangle</h4>
+        <div class="scroll-x"><div id="cohort-heatmap"></div></div>
+      </div>
+      <div class="panel">
+        <h4>Average curve, observable cells only</h4>
+        <div id="retention-curve"></div>
+        <div class="mini-table" id="retention-table"></div>
+      </div>
+    </div>
+  </article>
+
+  <article class="metric" id="metric-funnel">
+    <header>
+      <h3>Purchase funnel</h3>
+      <p>
+        Session-scoped: the question is &ldquo;did this visit convert&rdquo;, so a user who
+        browses on Monday and buys on Thursday counts as a drop-off and a partial funnel, not
+        one smooth journey. A user-scoped funnel over a 7-day window answers a different
+        question and returns a flattering number; the choice is named rather than left implicit.
+      </p>
+    </header>
+    <div class="metric-body">
+      <div class="control-row" id="funnel-controls"></div>
+      <div id="funnel-chart"></div>
+    </div>
+  </article>
+
+  <article class="metric" id="metric-mrr">
+    <header>
+      <h3>MRR movement</h3>
+      <p>
+        The subscription waterfall: new, expansion and reactivation above the line, contraction
+        and churn below it. Every dollar of month-over-month change is attributed to exactly one
+        bucket, and the reconciliation is a <em>test</em> &mdash;
+        <code>assert_mrr_waterfall_ties_out</code> fails the build if opening plus movement does
+        not equal closing, to the cent, in every month.
+      </p>
+    </header>
+    <div class="metric-body">
+      <div id="mrr-chart"></div>
+      <div class="mini-table" id="mrr-table"></div>
+    </div>
+  </article>
+
+  <article class="metric" id="metric-engagement">
+    <header>
+      <h3>Active users and stickiness</h3>
+      <p>
+        Daily, weekly and 28-day active users on a gapless date spine. Rolling distinct counts
+        cannot be done with a window function &mdash; <code>COUNT(DISTINCT)</code> has no sliding
+        frame &mdash; so this is a range join back over a deliberately narrow
+        <code>(user, date)</code> table. It is the most expensive model in the DAG, and the one
+        the index benchmark below is drawn from.
+      </p>
+    </header>
+    <div class="metric-body">
+      <div id="engagement-chart"></div>
+    </div>
+  </article>
+
+  <article class="metric" id="metric-features">
+    <header>
+      <h3>Feature adoption</h3>
+      <p>
+        Adoption as a share of that week's active users, never as a raw count. A feature whose
+        weekly user count climbs while the product grows faster is losing ground, and the count
+        alone hides that completely.
+      </p>
+    </header>
+    <div class="metric-body">
+      <div id="feature-chart"></div>
+    </div>
+  </article>
+
+  <article class="metric" id="metric-channels">
+    <header>
+      <h3>Channel economics</h3>
+      <p>
+        Acquisition cost against realised 90-day revenue, over cohorts old enough to have
+        finished a 90-day window. Equal windows and mature cohorts are what stop the oldest
+        cohort from always looking like the best channel.
+      </p>
+    </header>
+    <div class="metric-body">
+      <div id="channel-table"></div>
+    </div>
+  </article>
+
+  <article class="metric" id="metric-rfm">
+    <header>
+      <h3>RFM segments</h3>
+      <p>
+        Recency, frequency and monetary quintiles via <code>NTILE(5)</code>, rolled into named
+        segments. Recency is measured against the last day in the data, never against the wall
+        clock &mdash; a model that reads today's date produces different numbers every time it
+        is rebuilt from identical source data.
+      </p>
+    </header>
+    <div class="metric-body">
+      <div id="rfm-table"></div>
+    </div>
+  </article>
+</section>
+
+<!-- ==================== EXPERIMENT ==================== -->
+<section id="experiment">
+  <h2>An A/B readout, including the parts that invalidate it</h2>
+  <p class="section-lede">
+    Intention-to-treat: everyone assigned is analysed, including users who never reached
+    checkout, because filtering to &ldquo;users who saw the new screen&rdquo; conditions on a
+    post-assignment behaviour and puts back exactly the selection bias randomisation removed.
+    Conversion is counted in a fixed 14-day window per user, and users whose window has not
+    closed are excluded rather than counted as failures. The normal tail is computed in SQL.
+  </p>
+  <div id="experiment-readout"></div>
+</section>
+
+<!-- ==================== PERFORMANCE ==================== -->
+<section id="performance">
+  <h2>Indexes, with the plan that explains them</h2>
+  <p class="section-lede">
+    Each query is timed twice &mdash; once with a supporting index, once with every index on the
+    table under test removed &mdash; and <code>EXPLAIN QUERY PLAN</code> is captured in both
+    states. Dropping only the benchmark's own index would leave the planner a perfectly good
+    alternative and reduce the measured effect to noise, which is how most index benchmarks end
+    up meaningless.
+  </p>
+  <p class="caveat">
+    All timings are warm-cache, single-threaded, on SQLite, on one machine. They demonstrate
+    access-path selection; they are not a benchmark of a database engine.
+  </p>
+  <div id="benchmarks"></div>
+</section>
+
+<!-- ==================== SQL ==================== -->
+<section id="sql">
+  <h2>Read the SQL</h2>
+  <p class="section-lede">
+    Every model and every test, exactly as it runs. The header block at the top of each file is
+    not documentation &mdash; it is the contract the runner parses to build the graph.
+  </p>
+  <div class="sql-browser">
+    <aside class="sql-list" id="sql-list"></aside>
+    <div class="sql-view">
+      <div class="sql-meta" id="sql-meta"></div>
+      <pre><code id="sql-code">Select a model.</code></pre>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p id="footer-meta"></p>
+    <p class="footer-note">
+      The source data is synthetic and generated deterministically from a fixed seed, so every
+      figure above is reproducible with <code>python -m analytics all</code>. The defects in it
+      &mdash; duplicate events, restated user rows, mixed currencies, clock skew &mdash; are
+      deliberate, and each one is either cleaned by a staging model or caught by a test.
+    </p>
+  </div>
+</footer>
+
+<div id="tooltip" class="tooltip" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>

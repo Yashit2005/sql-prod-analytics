@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+env/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# The warehouse itself is a build artifact -- rebuild it with
+# `python -m analytics all`, do not commit 90 MB of SQLite.
+output/
+*.db
+*.db-wal
+*.db-shm
+
+# Local interview prep notes.
+LEARNING.md
